@@ -1,5 +1,5 @@
 import io
-from datetime import date, datetime
+from datetime import date
 import pandas as pd
 import streamlit as st
 
@@ -45,6 +45,7 @@ if "inspecciones_df" not in st.session_state:
 if "inventario_df" not in st.session_state:
     st.session_state.inventario_df = pd.read_csv(io.StringIO(PLANTILLA_CSV))
 
+
 def normalize_inspecciones(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame(columns=INSPECCION_COLS)
@@ -56,8 +57,13 @@ def normalize_inspecciones(df: pd.DataFrame) -> pd.DataFrame:
     out.loc[~out["Criticidad"].isin(["Alta", "Media", "Baja"]), "Criticidad"] = "Media"
     out["Estado"] = out["Estado"].fillna("Pendiente").astype(str)
     out.loc[~out["Estado"].isin(["Pendiente", "En proceso", "Cerrado"]), "Estado"] = "Pendiente"
-    out["Fecha compromiso"] = pd.to_datetime(out["Fecha compromiso"], errors="coerce").dt.strftime("%Y-%m-%d").fillna(date.today().isoformat())
+    out["Fecha compromiso"] = (
+        pd.to_datetime(out["Fecha compromiso"], errors="coerce")
+        .dt.strftime("%Y-%m-%d")
+        .fillna(date.today().isoformat())
+    )
     return out[INSPECCION_COLS].reset_index(drop=True)
+
 
 with st.sidebar:
     st.header("Configuración")
@@ -115,7 +121,11 @@ if modo == "Inspecciones y Cronograma de entrega":
 
     df_curr = normalize_inspecciones(st.session_state.inspecciones_df)
     hoy = pd.Timestamp(date.today())
-    vencidos = int(((pd.to_datetime(df_curr["Fecha compromiso"]) < hoy) & (df_curr["Estado"] != "Cerrado")).sum()) if not df_curr.empty else 0
+    vencidos = (
+        int(((pd.to_datetime(df_curr["Fecha compromiso"]) < hoy) & (df_curr["Estado"] != "Cerrado")).sum())
+        if not df_curr.empty
+        else 0
+    )
     cerrados = int((df_curr["Estado"] == "Cerrado").sum()) if not df_curr.empty else 0
     pct = round((cerrados / len(df_curr)) * 100, 1) if len(df_curr) else 0.0
 
@@ -126,7 +136,10 @@ if modo == "Inspecciones y Cronograma de entrega":
     k4.metric("Cierre", f"{pct}%")
 
     col_a, col_b = st.columns(2)
-    nombre_inmueble = col_a.text_input("Nombre del inmueble / Código (para el informe)", value=f"{tipo_inmueble} - Inspección de entrega")
+    nombre_inmueble = col_a.text_input(
+        "Nombre del inmueble / Código (para el informe)",
+        value=f"{tipo_inmueble} - Inspección de entrega",
+    )
     nombre_asesor = col_b.text_input("Nombre del Asesor / Corredor", placeholder="Ej. Asesor inmobiliario")
 
     with st.expander("Importar inventario / Plantilla CSV", expanded=True):
@@ -138,7 +151,11 @@ if modo == "Inspecciones y Cronograma de entrega":
             mime="text/csv",
             use_container_width=True,
         )
-        archivo_subido = u_col.file_uploader("Importar inventario (CSV)", type=["csv"], label_visibility="collapsed")
+        archivo_subido = u_col.file_uploader(
+            "Importar inventario (CSV)",
+            type=["csv"],
+            label_visibility="collapsed",
+        )
         if archivo_subido is not None:
             file_key = f"{archivo_subido.name}_{archivo_subido.size}"
             if st.session_state.get("last_inv_key") != file_key:
@@ -152,11 +169,20 @@ if modo == "Inspecciones y Cronograma de entrega":
 
     with st.form("form_hallazgo", clear_on_submit=True):
         c1, c2, c3 = st.columns([2, 1, 1])
-        area_ambiente = c1.text_input("Área / Ambiente", placeholder="Ej: Cocina, baño principal, techo, sistema eléctrico")
+        area_ambiente = c1.text_input(
+            "Área / Ambiente",
+            placeholder="Ej: Cocina, baño principal, techo, sistema eléctrico",
+        )
         criticidad = c2.selectbox("Criticidad", options=["Alta", "Media", "Baja"], index=1)
         responsable = c3.text_input("Responsable", value="Propietario")
-        hallazgo = st.text_area("Hallazgo observado", placeholder="Ej: Filtración de agua en techo del cuarto principal.")
-        evidencia = st.text_input("Evidencia de cierre esperada", placeholder="Ej: Fotografía de reparación y factura.")
+        hallazgo = st.text_area(
+            "Hallazgo observado",
+            placeholder="Ej: Filtración de agua en techo del cuarto principal.",
+        )
+        evidencia = st.text_input(
+            "Evidencia de cierre esperada",
+            placeholder="Ej: Fotografía de reparación y factura.",
+        )
         fecha_compromiso = st.date_input("Fecha compromiso de cierre", value=date.today())
 
         if st.form_submit_button("Agregar hallazgo al cronograma"):
@@ -205,25 +231,92 @@ elif modo == "Checklist pre-cierre (Due Diligence)":
     st.subheader(f"Checklist pre-cierre (Due Diligence) — {tipo_inmueble}")
     st.info("No ingreses números de DUI, NIT ni escrituras completas.")
 
-    items = [
-        ("Matrícula de propiedad verificada en CNR", True),
-        ("Libre de gravámenes o hipotecas vigentes", True),
-        ("Identidad del propietario validada", True),
-        ("Poder legal vigente (si aplica apoderado)", False),
-        ("Solvencia de Alcaldía municipal al día", True),
-        ("Recibos de agua (ANDA) solventes", False),
-        ("Recibos de energía eléctrica solventes", False),
-        ("Cuota de mantenimiento / condominio al día", False),
-        ("Constancia de ingresos o precalificación bancaria", False),
-        ("Fiador / depósito en garantía acordado", False),
-    ]
-    checked = [st.checkbox(label, key=f"dd_{i}") for i, (label, _) in enumerate(items)]
-    crit_missing = [label for (label, req), ok in zip(items, checked) if req and not ok]
-    st.progress(sum(checked) / len(items), text=f"Avance: {sum(checked)}/{len(items)} requisitos")
-    if crit_missing:
-        st.warning("Bloqueos legales pendientes: " + ", ".join(crit_missing))
+    col_op, col_cod = st.columns([1, 2])
+    operacion_dd = col_op.radio("Operación", ["Alquiler", "Venta"], horizontal=True)
+    codigo_inmueble = col_cod.text_input(
+        "Referencia / Código del inmueble",
+        placeholder="Ej. INV-001 - Casa Santa Tecla",
+    )
+
+    if operacion_dd == "Alquiler":
+        items = [
+            ("Identidad del propietario validada", True),
+            ("Poder legal vigente (si aplica apoderado)", False),
+            ("Recibos de agua (ANDA) solventes", True),
+            ("Recibos de energía eléctrica solventes", True),
+            ("Cuota de mantenimiento / condominio al día", False),
+            ("Constancia de ingresos o referencias del inquilino", True),
+            ("Fiador / depósito en garantía acordado", True),
+            ("Inventario de entrega y estado físico revisado", False),
+        ]
+    else:
+        items = [
+            ("Matrícula de propiedad verificada en CNR", True),
+            ("Libre de gravámenes o hipotecas vigentes", True),
+            ("Identidad del propietario validada", True),
+            ("Poder legal vigente (si aplica apoderado)", False),
+            ("Solvencia de Alcaldía municipal al día", True),
+            ("Recibos de agua (ANDA) solventes", False),
+            ("Recibos de energía eléctrica solventes", False),
+            ("Cuota de mantenimiento / condominio al día", False),
+            ("Precalificación bancaria o fondos comprobados", True),
+            ("Borrador de promesa de venta / escritura revisado", False),
+        ]
+
+    cumplidos = []
+    pendientes_crit = []
+    pendientes_opc = []
+    rows_csv = []
+
+    for i, (label, req) in enumerate(items):
+        ok = st.checkbox(f"{label} {'(Crítico)' if req else ''}", key=f"dd_{operacion_dd}_{i}")
+        rows_csv.append({
+            "Operación": operacion_dd,
+            "Inmueble": codigo_inmueble or tipo_inmueble,
+            "Requisito": label,
+            "Crítico": "Sí" if req else "No",
+            "Estado": "Cumplido" if ok else "Pendiente",
+        })
+        if ok:
+            cumplidos.append(label)
+        elif req:
+            pendientes_crit.append(label)
+        else:
+            pendientes_opc.append(label)
+
+    total = len(items)
+    st.progress(len(cumplidos) / total, text=f"Avance: {len(cumplidos)}/{total} requisitos")
+
+    if pendientes_crit:
+        st.warning("Bloqueos críticos pendientes: " + ", ".join(pendientes_crit))
     else:
         st.success("Requisitos críticos cubiertos para avanzar al cierre.")
+
+    col_wa, col_csv = st.columns(2)
+    with col_wa:
+        if st.button("Generar resumen para WhatsApp", type="primary", use_container_width=True):
+            ref_txt = codigo_inmueble.strip() or f"{tipo_inmueble} ({zona})"
+            msg = (
+                f"📋 *Checklist Due Diligence ({operacion_dd})*\n"
+                f"🏠 Inmueble: {ref_txt}\n"
+                f"📊 Avance: {len(cumplidos)}/{total}\n\n"
+                f"🚨 *Pendientes críticos:*\n"
+                + ("\n".join(f"- {p}" for p in pendientes_crit) if pendientes_crit else "- Ninguno")
+                + "\n\n"
+                f"📌 *Otros pendientes:*\n"
+                + ("\n".join(f"- {p}" for p in pendientes_opc) if pendientes_opc else "- Ninguno")
+                + "\n\nQuedo atento para coordinar el siguiente paso."
+            )
+            st.code(msg, language=None)
+    with col_csv:
+        df_dd = pd.DataFrame(rows_csv)
+        st.download_button(
+            "Descargar checklist (CSV)",
+            df_dd.to_csv(index=False).encode("utf-8"),
+            f"due_diligence_{operacion_dd.lower()}.csv",
+            "text/csv",
+            use_container_width=True,
+        )
 
 elif modo == "Plan de cierre y ficha comercial":
     st.subheader(f"Plan de cierre y ficha comercial — {tipo_inmueble}")
@@ -234,7 +327,10 @@ elif modo == "Plan de cierre y ficha comercial":
     habitaciones = col2.number_input("Habitaciones", min_value=0, value=2, step=1)
     banos = col2.number_input("Baños", min_value=0.0, value=2.0, step=0.5)
     parqueos = col2.number_input("Parqueos", min_value=0, value=2, step=1)
-    extra = st.text_area("Detalles destacados / Observaciones", value="Incluye cuota de mantenimiento; excelente ubicación.")
+    extra = st.text_area(
+        "Detalles destacados / Observaciones",
+        value="Incluye cuota de mantenimiento; excelente ubicación.",
+    )
 
     if st.button("Generar ficha comercial", type="primary"):
         ficha = (
@@ -257,6 +353,9 @@ else:
     else:
         inv_f = inv
     st.dataframe(inv_f, use_container_width=True)
-    pregunta = st.text_input("Consulta sobre inventario o trámites básicos:", placeholder="Ej: ¿Qué documentos pedir antes de alquilar un local?")
+    pregunta = st.text_input(
+        "Consulta sobre inventario o trámites básicos:",
+        placeholder="Ej: ¿Qué documentos pedir antes de alquilar un local?",
+    )
     if pregunta:
         st.info("Contexto filtrado listo para conectar a tu API LLM (Groq/Gemini/OpenAI) sin exponer datos sensibles.")
